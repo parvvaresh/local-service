@@ -50,6 +50,20 @@ Run all services with one command:
 docker compose up -d
 ```
 
+## Dashboard
+
+Start and stop individual services (and free their ports) from the browser:
+
+```bash
+python3 dashboard/server.py
+```
+
+Then open http://127.0.0.1:7870. It needs only Python 3 and Docker Compose, listens on localhost only, and uses `DASHBOARD_PORT` to change the port. Turning a service on also starts its dependencies; turning it off stops only that service and keeps its data.
+
+| Light | Dark |
+|-------|------|
+| ![Dashboard in light mode](docs/screenshots/dashboard-light.png) | ![Dashboard in dark mode](docs/screenshots/dashboard-dark.png) |
+
 ## Service URLs
 
 | Service | URL | Credentials |
