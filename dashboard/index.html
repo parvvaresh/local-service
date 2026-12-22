@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>داشبورد سرویس‌ها</title>
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --text:#1c2230; --muted:#687084; --line:#dfe2e8;
+          --on:#15803d; --off:#9aa1ae; --warn:#b45309; --bad:#b91c1c; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#11141a; --card:#1a1f28; --text:#e7e9ee; --muted:#969dad; --line:#2b3240;
+            --on:#4ade80; --off:#5b6474; --warn:#fbbf24; --bad:#f87171; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:24px; background:var(--bg); color:var(--text);
+         font:14px/1.7 Vazirmatn, Tahoma, system-ui, sans-serif; }
+  main { max-width:1000px; margin:auto; }
+  header { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
+  h1 { font-size:20px; margin:0; }
+  #summary { color:var(--muted); }
+  #message { color:var(--bad); white-space:pre-wrap; }
+  #grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(290px,1fr)); gap:12px; margin-top:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; min-width:0; }
+  .row { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  .name { font-weight:bold; font-size:15px; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--off); margin-left:7px; }
+  .running .dot { background:var(--on); }
+  .restarting .dot, .pending .dot { background:var(--warn); }
+  .meta { color:var(--muted); font-size:12px; margin-top:6px; }
+  .meta a { color:inherit; }
+  .warn { color:var(--warn); font-size:12px; }
+  .error { color:var(--bad); font-size:12px; direction:ltr; text-align:left; white-space:pre-wrap;
+           overflow-wrap:anywhere; max-height:120px; overflow:auto; margin-top:8px; }
+  button { font:inherit; cursor:pointer; border:1px solid var(--line); border-radius:8px;
+           background:transparent; color:var(--text); padding:4px 14px; }
+  button.start { color:var(--on); border-color:var(--on); }
+  button.stop { color:var(--bad); border-color:var(--bad); }
+  button:disabled { opacity:.5; cursor:wait; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1>داشبورد سرویس‌ها</h1><div id="summary">در حال بارگذاری…</div></div>
+    <button id="stopAll" class="stop">خاموش کردن همه</button>
+  </header>
+  <div id="message"></div>
+  <div id="grid"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+// Services whose port is an HTTP page that can be opened in the browser.
+const httpsOnly = [8892], notWeb = [2222, 8897];
+let armed = null;
+
+const el = (tag, cls, text) => {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
+
+function portNode(port, up) {
+  if (!up || notWeb.includes(port)) return el('span', '', String(port));
+  const a = el('a', '', String(port));
+  a.href = `${httpsOnly.includes(port) ? 'https' : 'http'}://localhost:${port}`;
+  a.target = '_blank';
+  return a;
+}
+
+function card(s) {
+  const up = s.state === 'running' || s.state === 'restarting';
+  const root = el('div', `card ${s.busy ? 'pending' : s.state}`);
+
+  const top = el('div', 'row');
+  const name = el('div', 'name');
+  name.append(el('span', 'dot'), el('span', '', s.name));
+  const button = el('button', up ? 'stop' : 'start', up ? 'خاموش' : 'روشن');
+  if (s.busy) {
+    button.textContent = s.busy === 'start' ? 'در حال روشن شدن…' : 'در حال خاموش شدن…';
+    button.disabled = true;
+  }
+  button.onclick = () => act(up ? 'stop' : 'start', s.name, button);
+  top.append(name, button);
+
+  const meta = el('div', 'meta');
+  let label = { running: 'روشن', restarting: 'در حال ری‌استارت', exited: 'خاموش', stopped: 'خاموش' }[s.state] || s.state;
+  if (up && s.health) label += ` (${s.health})`;
+  meta.append(label);
+  if (s.ports.length) {
+    meta.append(' · پورت: ');
+    s.ports.forEach((p, i) => { if (i) meta.append('، '); meta.append(portNode(p, up)); });
+  }
+  if (s.depends_on.length) meta.append(` · وابسته به: ${s.depends_on.join(', ')}`);
+
+  root.append(top, meta);
+  if (s.conflicts.length)
+    root.append(el('div', 'warn', `پورت ${s.conflicts.join('، ')} توسط برنامه دیگری اشغال است`));
+  if (s.error) root.append(el('div', 'error', s.error));
+  return root;
+}
+
+async function refresh() {
+  try {
+    const res = await fetch('/api/services');
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error);
+    $('grid').replaceChildren(...data.map(card));
+    const on = data.filter(s => s.state === 'running');
+    const ports = on.reduce((n, s) => n + s.ports.length, 0);
+    $('summary').textContent = `${on.length} از ${data.length} سرویس روشن · ${ports} پورت باز`;
+    $('message').textContent = '';
+  } catch (e) {
+    $('message').textContent = `ارتباط با داکر یا سرور داشبورد برقرار نشد:\n${e.message}`;
+  }
+}
+
+async function act(action, service, button) {
+  button.disabled = true;
+  const res = await fetch(`/api/${action}/${service}`, { method: 'POST', headers: { 'X-Dashboard': '1' } });
+  await refresh();
+  if (!res.ok) $('message').textContent = (await res.json()).error;
+}
+
+// Two clicks to stop everything.
+$('stopAll').onclick = () => {
+  const button = $('stopAll');
+  const reset = () => { armed = null; button.textContent = 'خاموش کردن همه'; button.disabled = false; };
+  if (!armed) {
+    button.textContent = 'مطمئنی؟ دوباره بزن';
+    armed = setTimeout(reset, 3000);
+    return;
+  }
+  clearTimeout(armed);
+  act('stop', '*', button).finally(reset);
+};
+
+(async function loop() {
+  await refresh();
+  setTimeout(loop, 3000);
+})();
+</script>
+</body>
+</html>
