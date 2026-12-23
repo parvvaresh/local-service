@@ -11,23 +11,31 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v3
+        uses: actions/checkout@v5
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+      - name: Validate docker-compose file
+        run: docker compose config --quiet
 
-      - name: Build docker-compose services
-        run: |
-          docker compose up -d
+      # Only start what is tested: pulling and booting every service takes
+      # minutes and starves the runner.
+      - name: Start Swagger Editor
+        run: docker compose up -d swagger-editor
 
       - name: List running containers
         run: docker ps
 
-      # Add your test steps here, e.g. healthcheck, curl, etc.
+      # The port is published before the web server inside is listening, so
+      # early requests get "connection reset". Retry until it answers.
       - name: Test Swagger Editor HTTP response
         run: |
-          sleep 10
-          curl -I http://localhost:7880 | grep '200 OK'
+          curl --fail --silent --show-error --head \
+            --retry 30 --retry-delay 2 --retry-all-errors \
+            http://localhost:7880
+
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs swagger-editor
 
       - name: Tear down
+        if: always()
         run: docker compose down
